@@ -524,3 +524,154 @@ where
         )])
     }
 }
+
+/// Custom ArrayBuilder for tuples (A, B)
+#[derive(Default)]
+pub struct TupleArrayBuilder<A, B>
+where
+    A: ArrowSerialize,
+    A::ArrayBuilderType: PushNull,
+    B: ArrowSerialize,
+    B::ArrayBuilderType: PushNull,
+{
+    field_0: A::ArrayBuilderType,
+    field_1: B::ArrayBuilderType,
+    validity: Option<arrow::array::BooleanBufferBuilder>,
+}
+
+impl<A, B> TupleArrayBuilder<A, B>
+where
+    A: ArrowSerialize,
+    A::ArrayBuilderType: PushNull,
+    B: ArrowSerialize,
+    B::ArrayBuilderType: PushNull,
+{
+    fn new() -> Self {
+        Self {
+            field_0: A::new_array(),
+            field_1: B::new_array(),
+            validity: None,
+        }
+    }
+
+    fn try_push(&mut self, value: Option<&(A::Type, B::Type)>) -> arrow::error::Result<()> {
+        match value {
+            Some((a, b)) => {
+                A::arrow_serialize(a, &mut self.field_0)?;
+                B::arrow_serialize(b, &mut self.field_1)?;
+                if let Some(validity) = &mut self.validity {
+                    validity.append(true);
+                }
+            }
+            None => {
+                self.field_0.push_null();
+                self.field_1.push_null();
+                if let Some(validity) = &mut self.validity {
+                    validity.append(false);
+                } else {
+                    self.init_validity();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn init_validity(&mut self) {
+        let length = self.field_0.len();
+        let mut validity = arrow::array::BooleanBufferBuilder::new(length);
+        validity.append_n(length - 1, true);
+        validity.append(false);
+        self.validity = Some(validity);
+    }
+}
+
+impl<A, B> PushNull for TupleArrayBuilder<A, B>
+where
+    A: ArrowSerialize,
+    A::ArrayBuilderType: PushNull,
+    B: ArrowSerialize,
+    B::ArrayBuilderType: PushNull,
+{
+    fn push_null(&mut self) {
+        self.field_0.push_null();
+        self.field_1.push_null();
+        if let Some(validity) = &mut self.validity {
+            validity.append(false);
+        } else {
+            self.init_validity();
+        }
+    }
+}
+
+impl<A, B> arrow::array::ArrayBuilder for TupleArrayBuilder<A, B>
+where
+    A: ArrowSerialize + ArrowField + 'static,
+    A::ArrayBuilderType: PushNull,
+    B: ArrowSerialize + ArrowField + 'static,
+    B::ArrayBuilderType: PushNull,
+{
+    fn len(&self) -> usize {
+        self.field_0.len()
+    }
+
+    fn finish(&mut self) -> ArrayRef {
+        let values = vec![self.field_0.finish(), self.field_1.finish()];
+
+        let arrow::datatypes::DataType::Struct(fields) = <(A, B) as ArrowField>::data_type().clone() else {
+            panic!("datatype is not struct")
+        };
+
+        Arc::new(StructArray::new(
+            fields,
+            values,
+            self.validity.take().map(|mut x| x.finish().into()),
+        ))
+    }
+
+    fn finish_cloned(&self) -> ArrayRef {
+        let values = vec![self.field_0.finish_cloned(), self.field_1.finish_cloned()];
+
+        let arrow::datatypes::DataType::Struct(fields) = <(A, B) as ArrowField>::data_type().clone() else {
+            panic!("datatype is not struct")
+        };
+
+        Arc::new(StructArray::new(
+            fields,
+            values,
+            self.validity.as_ref().map(|x| x.finish_cloned().into()),
+        ))
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn into_box_any(self: Box<Self>) -> Box<dyn std::any::Any> {
+        self
+    }
+}
+
+// Implementation of ArrowSerialize for tuples (A, B)
+impl<A, B> ArrowSerialize for (A, B)
+where
+    A: ArrowSerialize + ArrowField + 'static,
+    A::ArrayBuilderType: PushNull,
+    B: ArrowSerialize + ArrowField + 'static,
+    B::ArrayBuilderType: PushNull,
+{
+    type ArrayBuilderType = TupleArrayBuilder<A, B>;
+
+    #[inline]
+    fn new_array() -> Self::ArrayBuilderType {
+        TupleArrayBuilder::new()
+    }
+
+    #[inline]
+    fn arrow_serialize(v: &Self::Type, array: &mut Self::ArrayBuilderType) -> arrow::error::Result<()> {
+        array.try_push(Some(v))
+    }
+}

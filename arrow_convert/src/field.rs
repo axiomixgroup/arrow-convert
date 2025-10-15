@@ -341,3 +341,20 @@ impl<T> ArrowEnableVecForType for Vec<T> where T: ArrowField + ArrowEnableVecFor
 impl<T> ArrowEnableVecForType for ScalarBuffer<T> where T: ArrowField + ArrowEnableVecForType + ArrowNativeType {}
 impl<T> ArrowEnableVecForType for LargeVec<T> where T: ArrowField + ArrowEnableVecForType {}
 impl<T, const SIZE: i32> ArrowEnableVecForType for FixedSizeVec<T, SIZE> where T: ArrowField + ArrowEnableVecForType {}
+
+// Implementation for tuples (A, B)
+impl<A, B> ArrowField for (A, B)
+where
+    A: ArrowField,
+    B: ArrowField,
+{
+    type Type = (A::Type, B::Type);
+
+    #[inline]
+    fn data_type() -> DataType {
+        DataType::Struct(arrow::datatypes::Fields::from(vec![
+            A::field("0"),
+            B::field("1"),
+        ]))
+    }
+}

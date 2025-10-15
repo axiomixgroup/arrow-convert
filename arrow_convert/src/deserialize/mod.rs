@@ -451,3 +451,119 @@ where
         Ok(arrow_array_deserialize_iterator_as_type::<Element, ArrowType>(self.borrow())?.collect())
     }
 }
+
+/// Custom array type for tuples (A, B)
+pub struct TupleArray<A: ArrowDeserialize, B: ArrowDeserialize> {
+    _phantom: std::marker::PhantomData<(A, B)>,
+}
+
+impl<A, B> ArrowArray for TupleArray<A, B>
+where
+    A: ArrowDeserialize + ArrowField + 'static,
+    A::ArrayType: ArrowArrayIterable,
+    B: ArrowDeserialize + ArrowField + 'static,
+    B::ArrayType: ArrowArrayIterable,
+{
+    type BaseArrayType = StructArray;
+
+    #[inline]
+    fn iter_from_array_ref(b: &dyn Array) -> <Self as ArrowArrayIterable>::Iter<'_> {
+        use arrow::array::Array;
+        use core::ops::Deref;
+
+        let arr = b.as_any().downcast_ref::<StructArray>().unwrap();
+        let values = arr.columns();
+        let validity = arr.nulls();
+
+        TupleIterator {
+            field_0_iter: <A::ArrayType as ArrowArray>::iter_from_array_ref(values[0].deref()),
+            field_1_iter: <B::ArrayType as ArrowArray>::iter_from_array_ref(values[1].deref()),
+            validity_iter: validity
+                .as_ref()
+                .map(|x| x.iter())
+                .unwrap_or_else(|| arrow::util::bit_iterator::BitIterator::new(&[], 0, 0)),
+            has_validity: validity.as_ref().is_some(),
+        }
+    }
+}
+
+impl<A, B> ArrowArrayIterable for TupleArray<A, B>
+where
+    A: ArrowDeserialize + ArrowField + 'static,
+    A::ArrayType: ArrowArrayIterable,
+    B: ArrowDeserialize + ArrowField + 'static,
+    B::ArrayType: ArrowArrayIterable,
+{
+    type Item<'a> = Option<(A::Type, B::Type)>;
+    type Iter<'a> = TupleIterator<'a, A, B>;
+
+    fn iter(&self) -> Self::Iter<'_> {
+        unimplemented!("Use iter_from_array_ref");
+    }
+}
+
+/// Iterator for tuple deserialization
+pub struct TupleIterator<'a, A, B>
+where
+    A: ArrowDeserialize + ArrowField + 'static,
+    A::ArrayType: ArrowArrayIterable + 'a,
+    B: ArrowDeserialize + ArrowField + 'static,
+    B::ArrayType: ArrowArrayIterable + 'a,
+{
+    field_0_iter: <A::ArrayType as ArrowArrayIterable>::Iter<'a>,
+    field_1_iter: <B::ArrayType as ArrowArrayIterable>::Iter<'a>,
+    validity_iter: arrow::util::bit_iterator::BitIterator<'a>,
+    has_validity: bool,
+}
+
+impl<'a, A, B> Iterator for TupleIterator<'a, A, B>
+where
+    A: ArrowDeserialize + ArrowField + 'static,
+    A::ArrayType: ArrowArrayIterable + 'a,
+    B: ArrowDeserialize + ArrowField + 'static,
+    B::ArrayType: ArrowArrayIterable + 'a,
+{
+    type Item = Option<(A::Type, B::Type)>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if let (Some(field_0), Some(field_1)) = (self.field_0_iter.next(), self.field_1_iter.next()) {
+            if !self.has_validity {
+                Some(Some((
+                    A::arrow_deserialize_internal(field_0),
+                    B::arrow_deserialize_internal(field_1),
+                )))
+            } else {
+                let is_valid = self.validity_iter.next();
+                is_valid.map(|x| {
+                    if x {
+                        Some((
+                            A::arrow_deserialize_internal(field_0),
+                            B::arrow_deserialize_internal(field_1),
+                        ))
+                    } else {
+                        None
+                    }
+                })
+            }
+        } else {
+            None
+        }
+    }
+}
+
+// Implementation of ArrowDeserialize for tuples (A, B)
+impl<A, B> ArrowDeserialize for (A, B)
+where
+    A: ArrowDeserialize + ArrowField + 'static,
+    A::ArrayType: ArrowArrayIterable,
+    B: ArrowDeserialize + ArrowField + 'static,
+    B::ArrayType: ArrowArrayIterable,
+{
+    type ArrayType = TupleArray<A, B>;
+
+    #[inline]
+    fn arrow_deserialize(v: <Self::ArrayType as ArrowArrayIterable>::Item<'_>) -> Option<Self::Type> {
+        v
+    }
+}
