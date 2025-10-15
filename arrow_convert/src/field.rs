@@ -342,6 +342,22 @@ impl<T> ArrowEnableVecForType for ScalarBuffer<T> where T: ArrowField + ArrowEna
 impl<T> ArrowEnableVecForType for LargeVec<T> where T: ArrowField + ArrowEnableVecForType {}
 impl<T, const SIZE: i32> ArrowEnableVecForType for FixedSizeVec<T, SIZE> where T: ArrowField + ArrowEnableVecForType {}
 
+// Blanket implementation for tuples if all component types are enabled for vectors
+impl<A, B> ArrowEnableVecForType for (A, B)
+where
+    A: ArrowField + ArrowEnableVecForType,
+    B: ArrowField + ArrowEnableVecForType,
+{
+}
+
+impl<A, B, C> ArrowEnableVecForType for (A, B, C)
+where
+    A: ArrowField + ArrowEnableVecForType,
+    B: ArrowField + ArrowEnableVecForType,
+    C: ArrowField + ArrowEnableVecForType,
+{
+}
+
 // Implementation for tuples (A, B)
 impl<A, B> ArrowField for (A, B)
 where
