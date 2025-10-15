@@ -567,3 +567,141 @@ where
         v
     }
 }
+
+// Implementation for 3-tuples
+/// Custom array type for 3-tuples
+pub struct TupleArray3<A: ArrowDeserialize, B: ArrowDeserialize, C: ArrowDeserialize> {
+    _phantom: std::marker::PhantomData<(A, B, C)>,
+}
+
+impl<A, B, C> ArrowArray for TupleArray3<A, B, C>
+where
+    A: ArrowDeserialize + ArrowField + 'static,
+    A::ArrayType: ArrowArrayIterable + 'static,
+    B: ArrowDeserialize + ArrowField + 'static,
+    B::ArrayType: ArrowArrayIterable + 'static,
+    C: ArrowDeserialize + ArrowField + 'static,
+    C::ArrayType: ArrowArrayIterable + 'static,
+{
+    type BaseArrayType = StructArray;
+
+    #[inline]
+    fn iter_from_array_ref(b: &dyn Array) -> <Self as ArrowArrayIterable>::Iter<'_> {
+        use arrow::array::Array;
+        use core::ops::Deref;
+
+        let arr = b.as_any().downcast_ref::<StructArray>().unwrap();
+        let values = arr.columns();
+        let validity = arr.nulls();
+
+        TupleIterator3 {
+            field_0: <A::ArrayType as ArrowArray>::iter_from_array_ref(values[0].deref()),
+            field_1: <B::ArrayType as ArrowArray>::iter_from_array_ref(values[1].deref()),
+            field_2: <C::ArrayType as ArrowArray>::iter_from_array_ref(values[2].deref()),
+            validity_iter: validity
+                .as_ref()
+                .map(|x| x.iter())
+                .unwrap_or_else(|| arrow::util::bit_iterator::BitIterator::new(&[], 0, 0)),
+            has_validity: validity.as_ref().is_some(),
+        }
+    }
+}
+
+impl<A, B, C> ArrowArrayIterable for TupleArray3<A, B, C>
+where
+    A: ArrowDeserialize + ArrowField + 'static,
+    A::ArrayType: ArrowArrayIterable + 'static,
+    B: ArrowDeserialize + ArrowField + 'static,
+    B::ArrayType: ArrowArrayIterable + 'static,
+    C: ArrowDeserialize + ArrowField + 'static,
+    C::ArrayType: ArrowArrayIterable + 'static,
+{
+    type Item<'a> = Option<(A::Type, B::Type, C::Type)>;
+    type Iter<'a> = TupleIterator3<'a, A, B, C>;
+
+    fn iter(&self) -> Self::Iter<'_> {
+        unimplemented!("Use iter_from_array_ref");
+    }
+}
+
+/// Iterator for 3-tuple deserialization
+pub struct TupleIterator3<
+    'a,
+    A: ArrowDeserialize + ArrowField + 'static,
+    B: ArrowDeserialize + ArrowField + 'static,
+    C: ArrowDeserialize + ArrowField + 'static,
+> where
+    A::ArrayType: ArrowArrayIterable + 'a,
+    B::ArrayType: ArrowArrayIterable + 'a,
+    C::ArrayType: ArrowArrayIterable + 'a,
+{
+    field_0: <A::ArrayType as ArrowArrayIterable>::Iter<'a>,
+    field_1: <B::ArrayType as ArrowArrayIterable>::Iter<'a>,
+    field_2: <C::ArrayType as ArrowArrayIterable>::Iter<'a>,
+    validity_iter: arrow::util::bit_iterator::BitIterator<'a>,
+    has_validity: bool,
+}
+
+impl<'a, A, B, C> Iterator for TupleIterator3<'a, A, B, C>
+where
+    A: ArrowDeserialize + ArrowField + 'static,
+    A::ArrayType: ArrowArrayIterable + 'a,
+    B: ArrowDeserialize + ArrowField + 'static,
+    B::ArrayType: ArrowArrayIterable + 'a,
+    C: ArrowDeserialize + ArrowField + 'static,
+    C::ArrayType: ArrowArrayIterable + 'a,
+{
+    type Item = Option<(A::Type, B::Type, C::Type)>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let field_0 = self.field_0.next();
+        let field_1 = self.field_1.next();
+        let field_2 = self.field_2.next();
+
+        if let (Some(field_0), Some(field_1), Some(field_2)) = (field_0, field_1, field_2) {
+            if !self.has_validity {
+                Some(Some((
+                    A::arrow_deserialize_internal(field_0),
+                    B::arrow_deserialize_internal(field_1),
+                    C::arrow_deserialize_internal(field_2),
+                )))
+            } else {
+                let is_valid = self.validity_iter.next();
+                is_valid.map(|x| {
+                    if x {
+                        Some((
+                            A::arrow_deserialize_internal(field_0),
+                            B::arrow_deserialize_internal(field_1),
+                            C::arrow_deserialize_internal(field_2),
+                        ))
+                    } else {
+                        None
+                    }
+                })
+            }
+        } else {
+            None
+        }
+    }
+}
+
+impl<A, B, C> ArrowDeserialize for (A, B, C)
+where
+    A: ArrowDeserialize + ArrowField + 'static,
+    A::ArrayType: ArrowArrayIterable + 'static,
+    B: ArrowDeserialize + ArrowField + 'static,
+    B::ArrayType: ArrowArrayIterable + 'static,
+    C: ArrowDeserialize + ArrowField + 'static,
+    C::ArrayType: ArrowArrayIterable + 'static,
+{
+    type ArrayType = TupleArray3<A, B, C>;
+
+    #[inline]
+    fn arrow_deserialize(v: <Self::ArrayType as ArrowArrayIterable>::Item<'_>) -> Option<Self::Type> {
+        v
+    }
+}
+
+// Note: For now, we only implement up to 3-tuples manually.
+// Additional tuple sizes can be added as needed using the same pattern.

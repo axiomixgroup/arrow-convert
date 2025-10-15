@@ -358,3 +358,24 @@ where
         ]))
     }
 }
+
+// Manual implementation for 3-tuples
+impl<A, B, C> ArrowField for (A, B, C)
+where
+    A: ArrowField,
+    B: ArrowField,
+    C: ArrowField,
+{
+    type Type = (A::Type, B::Type, C::Type);
+
+    #[inline]
+    fn data_type() -> DataType {
+        DataType::Struct(arrow::datatypes::Fields::from(vec![
+            A::field("0"),
+            B::field("1"),
+            C::field("2"),
+        ]))
+    }
+}
+
+// Note: Additional tuple sizes can be added as needed using the same pattern.

@@ -675,3 +675,174 @@ where
         array.try_push(Some(v))
     }
 }
+
+// Implementation for 3-tuples
+/// Custom ArrayBuilder for 3-tuples
+#[derive(Default)]
+pub struct TupleArrayBuilder3<A: ArrowSerialize, B: ArrowSerialize, C: ArrowSerialize>
+where
+    A::ArrayBuilderType: PushNull,
+    B::ArrayBuilderType: PushNull,
+    C::ArrayBuilderType: PushNull,
+{
+    field_0: A::ArrayBuilderType,
+    field_1: B::ArrayBuilderType,
+    field_2: C::ArrayBuilderType,
+    validity: Option<arrow::array::BooleanBufferBuilder>,
+}
+
+impl<A, B, C> TupleArrayBuilder3<A, B, C>
+where
+    A: ArrowSerialize,
+    A::ArrayBuilderType: PushNull,
+    B: ArrowSerialize,
+    B::ArrayBuilderType: PushNull,
+    C: ArrowSerialize,
+    C::ArrayBuilderType: PushNull,
+{
+    fn new() -> Self {
+        Self {
+            field_0: A::new_array(),
+            field_1: B::new_array(),
+            field_2: C::new_array(),
+            validity: None,
+        }
+    }
+
+    fn try_push(&mut self, value: Option<&(A::Type, B::Type, C::Type)>) -> arrow::error::Result<()> {
+        match value {
+            Some((val0, val1, val2)) => {
+                A::arrow_serialize(val0, &mut self.field_0)?;
+                B::arrow_serialize(val1, &mut self.field_1)?;
+                C::arrow_serialize(val2, &mut self.field_2)?;
+                if let Some(validity) = &mut self.validity {
+                    validity.append(true);
+                }
+                Ok(())
+            }
+            None => {
+                self.field_0.push_null();
+                self.field_1.push_null();
+                self.field_2.push_null();
+                if let Some(validity) = &mut self.validity {
+                    validity.append(false);
+                } else {
+                    self.init_validity();
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn init_validity(&mut self) {
+        let length = self.field_0.len();
+        let mut validity = arrow::array::BooleanBufferBuilder::new(length);
+        validity.append_n(length - 1, true);
+        validity.append(false);
+        self.validity = Some(validity);
+    }
+}
+
+impl<A, B, C> PushNull for TupleArrayBuilder3<A, B, C>
+where
+    A: ArrowSerialize,
+    A::ArrayBuilderType: PushNull,
+    B: ArrowSerialize,
+    B::ArrayBuilderType: PushNull,
+    C: ArrowSerialize,
+    C::ArrayBuilderType: PushNull,
+{
+    fn push_null(&mut self) {
+        self.field_0.push_null();
+        self.field_1.push_null();
+        self.field_2.push_null();
+        if let Some(validity) = &mut self.validity {
+            validity.append(false);
+        } else {
+            self.init_validity();
+        }
+    }
+}
+
+impl<A, B, C> arrow::array::ArrayBuilder for TupleArrayBuilder3<A, B, C>
+where
+    A: ArrowSerialize + ArrowField + 'static,
+    A::ArrayBuilderType: PushNull,
+    B: ArrowSerialize + ArrowField + 'static,
+    B::ArrayBuilderType: PushNull,
+    C: ArrowSerialize + ArrowField + 'static,
+    C::ArrayBuilderType: PushNull,
+{
+    fn len(&self) -> usize {
+        self.field_0.len()
+    }
+
+    fn finish(&mut self) -> ArrayRef {
+        let values = vec![self.field_0.finish(), self.field_1.finish(), self.field_2.finish()];
+
+        let arrow::datatypes::DataType::Struct(fields) = <(A, B, C) as ArrowField>::data_type().clone() else {
+            panic!("datatype is not struct")
+        };
+
+        Arc::new(StructArray::new(
+            fields,
+            values,
+            self.validity.take().map(|mut x| x.finish().into()),
+        ))
+    }
+
+    fn finish_cloned(&self) -> ArrayRef {
+        let values = vec![
+            self.field_0.finish_cloned(),
+            self.field_1.finish_cloned(),
+            self.field_2.finish_cloned(),
+        ];
+
+        let arrow::datatypes::DataType::Struct(fields) = <(A, B, C) as ArrowField>::data_type().clone() else {
+            panic!("datatype is not struct")
+        };
+
+        Arc::new(StructArray::new(
+            fields,
+            values,
+            self.validity.as_ref().map(|x| x.finish_cloned().into()),
+        ))
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn into_box_any(self: Box<Self>) -> Box<dyn std::any::Any> {
+        self
+    }
+}
+
+impl<A, B, C> ArrowSerialize for (A, B, C)
+where
+    A: ArrowSerialize + ArrowField + 'static,
+    A::ArrayBuilderType: PushNull,
+    B: ArrowSerialize + ArrowField + 'static,
+    B::ArrayBuilderType: PushNull,
+    C: ArrowSerialize + ArrowField + 'static,
+    C::ArrayBuilderType: PushNull,
+{
+    type ArrayBuilderType = TupleArrayBuilder3<A, B, C>;
+
+    #[inline]
+    fn new_array() -> Self::ArrayBuilderType {
+        TupleArrayBuilder3::new()
+    }
+
+    #[inline]
+    fn arrow_serialize(v: &Self::Type, array: &mut Self::ArrayBuilderType) -> arrow::error::Result<()> {
+        array.try_push(Some(v))
+    }
+}
+
+// Note: For now, we only implement up to 3-tuples manually.
+// Additional tuple sizes can be added as needed using the same pattern.
